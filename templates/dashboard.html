@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>ESP32 Power Monitor</title>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@400;600&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:       #0b0f14;
+      --panel:    #111820;
+      --border:   #1e2d3d;
+      --accent:   #00e5ff;
+      --warn:     #ff6b35;
+      --ok:       #39ff14;
+      --muted:    #4a6070;
+      --text:     #cdd9e5;
+      --mono:     'Share Tech Mono', monospace;
+      --sans:     'Barlow', sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+
+    header .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    header h1 {
+      font-family: var(--mono);
+      font-size: 1.1rem;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+    }
+
+    header .status {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    /* ── Metric cards grid ── */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.3s;
+    }
+
+    .card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: var(--accent);
+      opacity: 0.5;
+    }
+
+    .card.fault { border-color: var(--warn); }
+    .card.fault::before { background: var(--warn); opacity: 1; }
+
+    .card-label {
+      font-size: 0.68rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .card-value {
+      font-family: var(--mono);
+      font-size: 1.7rem;
+      font-weight: 400;
+      color: var(--accent);
+      line-height: 1;
+    }
+
+    .card-unit {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* fault card */
+    .fault-banner {
+      display: none;
+      background: #1a0a00;
+      border: 1px solid var(--warn);
+      border-radius: 8px;
+      padding: 12px 18px;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--warn);
+      margin-bottom: 20px;
+      letter-spacing: 0.06em;
+    }
+
+    .fault-banner.visible { display: block; }
+
+    /* ── Log table ── */
+    .log-section h2 {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      max-height: 340px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+    }
+
+    thead th {
+      background: #0d1720;
+      color: var(--muted);
+      text-align: left;
+      padding: 8px 12px;
+      letter-spacing: 0.06em;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      position: sticky;
+      top: 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    tbody tr {
+      border-bottom: 1px solid #141e27;
+      transition: background 0.15s;
+    }
+
+    tbody tr:hover { background: #0f1922; }
+
+    tbody tr.fault-row { background: #180e07; }
+    tbody tr.fault-row td { color: var(--warn); }
+
+    tbody td {
+      padding: 7px 12px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    tbody td:first-child { color: var(--muted); }
+
+    tbody tr:first-child td { color: var(--accent); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.3; }
+    }
+
+    /* scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="liveDot"></span>
+  <h1>ESP32 // POWER MONITOR</h1>
+  <span class="status" id="lastUpdated">—</span>
+</header>
+
+<div class="fault-banner" id="faultBanner">⚠ FAULT DETECTED</div>
+
+<div class="cards">
+  <div class="card" id="card-voltage">
+    <div class="card-label">Voltage</div>
+    <div class="card-value" id="val-voltage">—</div>
+    <div class="card-unit">V</div>
+  </div>
+  <div class="card" id="card-current">
+    <div class="card-label">Current</div>
+    <div class="card-value" id="val-current">—</div>
+    <div class="card-unit">A</div>
+  </div>
+  <div class="card" id="card-power">
+    <div class="card-label">Power</div>
+    <div class="card-value" id="val-power">—</div>
+    <div class="card-unit">W</div>
+  </div>
+  <div class="card" id="card-temp">
+    <div class="card-label">Temperature</div>
+    <div class="card-value" id="val-temp">—</div>
+    <div class="card-unit">°C</div>
+  </div>
+  <div class="card" id="card-mah">
+    <div class="card-label">Capacity</div>
+    <div class="card-value" id="val-mah">—</div>
+    <div class="card-unit">mAh</div>
+  </div>
+  <div class="card" id="card-wh">
+    <div class="card-label">Energy</div>
+    <div class="card-value" id="val-wh">—</div>
+    <div class="card-unit">Wh</div>
+  </div>
+  <div class="card" id="card-remaining">
+    <div class="card-label">Remaining</div>
+    <div class="card-value" id="val-remaining">—</div>
+    <div class="card-unit">min</div>
+  </div>
+  <div class="card" id="card-time">
+    <div class="card-label">Timestamp</div>
+    <div class="card-value" style="font-size:1.1rem" id="val-time">—</div>
+    <div class="card-unit">&nbsp;</div>
+  </div>
+</div>
+
+<div class="log-section">
+  <h2>Data Log (last 200 rows)</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>V</th>
+          <th>A</th>
+          <th>W</th>
+          <th>°C</th>
+          <th>mAh</th>
+          <th>Wh</th>
+          <th>Min</th>
+          <th>Fault</th>
+        </tr>
+      </thead>
+      <tbody id="logBody">
+        <tr><td colspan="9" style="color:var(--muted);text-align:center;padding:20px">Waiting for data…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const fmt = (v, d=2) => (v == null || v === undefined) ? '—' : Number(v).toFixed(d);
+
+  function applyData(d) {
+    document.getElementById('val-voltage').textContent   = fmt(d['Voltage (V)']);
+    document.getElementById('val-current').textContent   = fmt(d['Current (A)'], 3);
+    document.getElementById('val-power').textContent     = fmt(d['Power (W)']);
+    document.getElementById('val-temp').textContent      = fmt(d['Temp (°C)'], 1);
+    document.getElementById('val-mah').textContent       = fmt(d['Capacity (mAh)'], 1);
+    document.getElementById('val-wh').textContent        = fmt(d['Energy (Wh)'], 3);
+    document.getElementById('val-remaining').textContent = fmt(d['Remaining (min)'], 0);
+    document.getElementById('val-time').textContent      = d['Timestamp'] ?? '—';
+
+    const hasFault = d['Fault'] && d['Fault'] !== 'None' && d['Fault'] !== 'false' && d['Fault'] !== false;
+    document.getElementById('faultBanner').classList.toggle('visible', !!hasFault);
+    if (hasFault) document.getElementById('faultBanner').textContent = `⚠ FAULT: ${d['Fault']}`;
+
+    document.getElementById('lastUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
+  }
+
+  async function fetchLatest() {
+    try {
+      const r = await fetch('/api/latest');
+      if (!r.ok) return;
+      const res = await r.json();
+      // Only update cards when server signals new data
+      if (res.new && res.data) applyData(res.data);
+    } catch(e) { /* silent */ }
+  }
+
+  async function fetchLog() {
+    try {
+      const r = await fetch('/api/log');
+      if (!r.ok) return;
+      const rows = await r.json();
+      if (!rows.length) return;
+      const tbody = document.getElementById('logBody');
+      tbody.innerHTML = rows.map(d => {
+        const fault = d['Fault'] && d['Fault'] !== 'None' && d['Fault'] !== 'false' && d['Fault'] !== false;
+        return `<tr class="${fault ? 'fault-row' : ''}">
+          <td>${d['Timestamp'] ?? '—'}</td>
+          <td>${fmt(d['Voltage (V)'])}</td>
+          <td>${fmt(d['Current (A)'], 3)}</td>
+          <td>${fmt(d['Power (W)'])}</td>
+          <td>${fmt(d['Temp (°C)'], 1)}</td>
+          <td>${fmt(d['Capacity (mAh)'], 1)}</td>
+          <td>${fmt(d['Energy (Wh)'], 3)}</td>
+          <td>${fmt(d['Remaining (min)'], 0)}</td>
+          <td>${fault ? d['Fault'] : '—'}</td>
+        </tr>`;
+      }).join('');
+    } catch(e) { /* silent */ }
+  }
+
+  // Poll latest every 0.5s — cards only change when new data arrives
+  // Log updates every 2s — accumulates all rows continuously
+  fetchLatest();
+  fetchLog();
+  setInterval(fetchLatest, 500);
+  setInterval(fetchLog, 2000);
+</script>
+</body>
+</html>
